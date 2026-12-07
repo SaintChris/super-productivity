@@ -604,10 +604,13 @@ describe('LocalRestApiTaskRoutesService', () => {
           createRequest('POST', '/tasks', { body: { ...fields, isBacklog: true } }),
         );
         expect(result.status).toBe(201);
-        expect(taskServiceMock.add).toHaveBeenCalledOnceWith(fields.title, true, {
-          ...fields,
-          dueDay: undefined,
-        });
+        expect(taskServiceMock.add).toHaveBeenCalledOnceWith(
+          fields.title,
+          true,
+          { ...fields, dueDay: undefined },
+          false,
+          true,
+        );
         expect(projectServiceMock.moveTaskToBacklog).not.toHaveBeenCalled();
       });
 
@@ -635,10 +638,13 @@ describe('LocalRestApiTaskRoutesService', () => {
             }),
           );
           expect(result.status).toBe(201);
-          expect(taskServiceMock.add).toHaveBeenCalledOnceWith(fields.title, true, {
-            ...fields,
-            ...expected,
-          });
+          expect(taskServiceMock.add).toHaveBeenCalledOnceWith(
+            fields.title,
+            true,
+            { ...fields, ...expected },
+            false,
+            true,
+          );
         });
       }
 
@@ -818,10 +824,13 @@ describe('LocalRestApiTaskRoutesService', () => {
         );
 
         expect(response.status).toBe(201);
-        expect(taskServiceMock.add).toHaveBeenCalledWith('New Task', false, {
-          title: 'New Task',
-          priority: 3,
-        });
+        expect(taskServiceMock.add).toHaveBeenCalledWith(
+          'New Task',
+          false,
+          { title: 'New Task', priority: 3 },
+          false,
+          true,
+        );
       });
 
       it('should store a string priority as its number on create', async () => {
@@ -835,10 +844,13 @@ describe('LocalRestApiTaskRoutesService', () => {
           }),
         );
 
-        expect(taskServiceMock.add).toHaveBeenCalledWith('New Task', false, {
-          title: 'New Task',
-          priority: 2,
-        });
+        expect(taskServiceMock.add).toHaveBeenCalledWith(
+          'New Task',
+          false,
+          { title: 'New Task', priority: 2 },
+          false,
+          true,
+        );
       });
 
       it('should reject an invalid priority on create', async () => {
@@ -2366,9 +2378,15 @@ describe('LocalRestApiTaskRoutesService', () => {
         );
 
         expect(response.body.ok).toBe(true);
-        expect(taskServiceMock.update).toHaveBeenCalledOnceWith('task-1', {
-          title: 'Renamed',
-        });
+        // The fork stores a title-only PATCH literally, so it dispatches
+        // updateTask with isIgnoreShortSyntax instead of calling update().
+        expect(taskServiceMock.update).not.toHaveBeenCalled();
+        expect(dispatchSpy).toHaveBeenCalledOnceWith(
+          TaskSharedActions.updateTask({
+            task: { id: 'task-1', changes: { title: 'Renamed' } },
+            isIgnoreShortSyntax: true,
+          }),
+        );
       });
 
       it('should not dispatch when the only change is an echoed priority', async () => {
