@@ -165,6 +165,7 @@ describe('LocalRestApiTaskRoutesService', () => {
         'addLiteralSubTask',
         'addTimeSpentOnDay',
         'moveTaskToProject',
+        'isTaskOverdue',
         'updateTaskWithDueTime',
       ],
     );
@@ -505,6 +506,25 @@ describe('LocalRestApiTaskRoutesService', () => {
         ).toEqual(['due-day', 'due-time']);
       });
 
+      it('should filter to tasks the bridge reports as overdue', async () => {
+        const tasks = [createMockTask('overdue'), createMockTask('later')];
+        Object.defineProperty(taskServiceMock, 'allTasks$', { get: () => of(tasks) });
+        featureBridgeMock.isTaskOverdue.and.callFake(
+          (task: object) => (task as Task).id === 'overdue',
+        );
+
+        const response = await sendRequestAndWait(
+          createRequest('GET', '/tasks', { query: { overdue: 'true' } }),
+        );
+
+        expectTaskIds(response, ['overdue']);
+        expect(featureBridgeMock.isTaskOverdue).toHaveBeenCalledWith(
+          jasmine.objectContaining({ id: 'overdue' }),
+          '2026-05-12',
+          0,
+        );
+      });
+
       it('should exclude done tasks by default', async () => {
         const tasks = [
           createMockTask('task-1', { isDone: false }),
@@ -584,10 +604,13 @@ describe('LocalRestApiTaskRoutesService', () => {
           createRequest('POST', '/tasks', { body: { ...fields, isBacklog: true } }),
         );
         expect(result.status).toBe(201);
-        expect(taskServiceMock.add).toHaveBeenCalledOnceWith(fields.title, true, {
-          ...fields,
-          dueDay: undefined,
-        });
+        expect(taskServiceMock.add).toHaveBeenCalledOnceWith(
+          fields.title,
+          true,
+          { ...fields, dueDay: undefined },
+          false,
+          true,
+        );
         expect(projectServiceMock.moveTaskToBacklog).not.toHaveBeenCalled();
       });
 
@@ -615,10 +638,13 @@ describe('LocalRestApiTaskRoutesService', () => {
             }),
           );
           expect(result.status).toBe(201);
-          expect(taskServiceMock.add).toHaveBeenCalledOnceWith(fields.title, true, {
-            ...fields,
-            ...expected,
-          });
+          expect(taskServiceMock.add).toHaveBeenCalledOnceWith(
+            fields.title,
+            true,
+            { ...fields, ...expected },
+            false,
+            true,
+          );
         });
       }
 
@@ -736,10 +762,13 @@ describe('LocalRestApiTaskRoutesService', () => {
           );
 
           expect(response.status).toBe(201);
-          expect(taskServiceMock.add).toHaveBeenCalledWith('New Task', false, {
-            title: 'New Task',
-            dueDay: '2026-05-13',
-          });
+          expect(taskServiceMock.add).toHaveBeenCalledWith(
+            'New Task',
+            false,
+            { title: 'New Task', dueDay: '2026-05-13' },
+            false,
+            true,
+          );
         });
 
         for (const dueDay of ['tomorrow', '2026-5-13', '2026-02-30', '2026-13-01']) {
@@ -780,6 +809,8 @@ describe('LocalRestApiTaskRoutesService', () => {
           'New Task',
           false,
           jasmine.any(Object),
+          false,
+          true,
         );
       });
 
@@ -793,10 +824,13 @@ describe('LocalRestApiTaskRoutesService', () => {
         );
 
         expect(response.status).toBe(201);
-        expect(taskServiceMock.add).toHaveBeenCalledWith('New Task', false, {
-          title: 'New Task',
-          priority: 3,
-        });
+        expect(taskServiceMock.add).toHaveBeenCalledWith(
+          'New Task',
+          false,
+          { title: 'New Task', priority: 3 },
+          false,
+          true,
+        );
       });
 
       it('should store a string priority as its number on create', async () => {
@@ -810,10 +844,13 @@ describe('LocalRestApiTaskRoutesService', () => {
           }),
         );
 
-        expect(taskServiceMock.add).toHaveBeenCalledWith('New Task', false, {
-          title: 'New Task',
-          priority: 2,
-        });
+        expect(taskServiceMock.add).toHaveBeenCalledWith(
+          'New Task',
+          false,
+          { title: 'New Task', priority: 2 },
+          false,
+          true,
+        );
       });
 
       it('should reject an invalid priority on create', async () => {
@@ -841,10 +878,13 @@ describe('LocalRestApiTaskRoutesService', () => {
           }),
         );
 
-        expect(taskServiceMock.add).toHaveBeenCalledWith('New Task', false, {
-          title: 'New Task',
-          dueWithTime: plannedAt,
-        });
+        expect(taskServiceMock.add).toHaveBeenCalledWith(
+          'New Task',
+          false,
+          { title: 'New Task', dueWithTime: plannedAt },
+          false,
+          true,
+        );
       });
 
       it('should let dueWithTime override plannedAt when creating a task', async () => {
@@ -858,10 +898,13 @@ describe('LocalRestApiTaskRoutesService', () => {
           }),
         );
 
-        expect(taskServiceMock.add).toHaveBeenCalledWith('New Task', false, {
-          title: 'New Task',
-          dueWithTime: 2,
-        });
+        expect(taskServiceMock.add).toHaveBeenCalledWith(
+          'New Task',
+          false,
+          { title: 'New Task', dueWithTime: 2 },
+          false,
+          true,
+        );
       });
 
       it('should report invalid plannedAt input on create', async () => {
@@ -898,10 +941,16 @@ describe('LocalRestApiTaskRoutesService', () => {
           }),
         );
 
-        expect(taskServiceMock.add).toHaveBeenCalledWith('Deadline task', false, {
-          title: 'Deadline task',
-          notes: 'created through REST',
-        });
+        expect(taskServiceMock.add).toHaveBeenCalledWith(
+          'Deadline task',
+          false,
+          {
+            title: 'Deadline task',
+            notes: 'created through REST',
+          },
+          false,
+          true,
+        );
         expect(dispatchSpy).toHaveBeenCalledOnceWith(
           TaskSharedActions.setDeadline({
             taskId: 'new-task-id',
@@ -994,10 +1043,16 @@ describe('LocalRestApiTaskRoutesService', () => {
           }),
         );
 
-        expect(taskServiceMock.add).toHaveBeenCalledWith('New Task', false, {
-          title: 'New Task',
-          notes: 'allowed',
-        });
+        expect(taskServiceMock.add).toHaveBeenCalledWith(
+          'New Task',
+          false,
+          {
+            title: 'New Task',
+            notes: 'allowed',
+          },
+          false,
+          true,
+        );
       });
 
       it('should return 400 when an allowed field has an invalid type', async () => {
@@ -1127,14 +1182,31 @@ describe('LocalRestApiTaskRoutesService', () => {
           expect(dispatchSpy).not.toHaveBeenCalled();
         });
 
-        it('should keep parsing by default', async () => {
+        it('should store a title literally when the flag is omitted', async () => {
           await sendRequestAndWait(
             createRequest('PATCH', '/tasks/task-1', { body: { title: 'Renamed #tag' } }),
+          );
+
+          expect(taskServiceMock.update).not.toHaveBeenCalled();
+          expect(dispatchSpy).toHaveBeenCalledOnceWith(
+            TaskSharedActions.updateTask({
+              task: { id: 'task-1', changes: { title: 'Renamed #tag' } },
+              isIgnoreShortSyntax: true,
+            }),
+          );
+        });
+
+        it('should parse a title when isIgnoreShortSyntax is false', async () => {
+          await sendRequestAndWait(
+            createRequest('PATCH', '/tasks/task-1', {
+              body: { title: 'Renamed #tag', isIgnoreShortSyntax: false },
+            }),
           );
 
           expect(taskServiceMock.update).toHaveBeenCalledWith('task-1', {
             title: 'Renamed #tag',
           });
+          expect(dispatchSpy).not.toHaveBeenCalled();
         });
       });
 
@@ -1150,6 +1222,8 @@ describe('LocalRestApiTaskRoutesService', () => {
               id === 'parent-1' ? of(parentTask) : of(newSubTask),
           });
 
+          featureBridgeMock.addLiteralSubTask.and.returnValue('new-subtask-id');
+
           const response = await sendRequestAndWait(
             createRequest('POST', '/tasks', {
               body: { title: 'Child', parentId: 'parent-1', notes: 'child notes' },
@@ -1158,10 +1232,11 @@ describe('LocalRestApiTaskRoutesService', () => {
 
           expect(response.body.ok).toBe(true);
           expect(response.status).toBe(201);
-          expect(taskServiceMock.addSubTaskTo).toHaveBeenCalledWith('parent-1', {
+          expect(featureBridgeMock.addLiteralSubTask).toHaveBeenCalledWith('parent-1', {
             title: 'Child',
             notes: 'child notes',
           });
+          expect(taskServiceMock.addSubTaskTo).not.toHaveBeenCalled();
           expect(taskServiceMock.add).not.toHaveBeenCalled();
         });
 
@@ -1177,6 +1252,8 @@ describe('LocalRestApiTaskRoutesService', () => {
               id === 'parent-1' ? of(parentTask) : of(newSubTask),
           });
 
+          featureBridgeMock.addLiteralSubTask.and.returnValue('new-subtask-id');
+
           const response = await sendRequestAndWait(
             createRequest('POST', '/tasks', {
               body: {
@@ -1187,9 +1264,10 @@ describe('LocalRestApiTaskRoutesService', () => {
             }),
           );
 
-          expect(taskServiceMock.addSubTaskTo).toHaveBeenCalledWith('parent-1', {
+          expect(featureBridgeMock.addLiteralSubTask).toHaveBeenCalledWith('parent-1', {
             title: 'Child with deadline',
           });
+          expect(taskServiceMock.addSubTaskTo).not.toHaveBeenCalled();
           expect(dispatchSpy).toHaveBeenCalledOnceWith(
             TaskSharedActions.setDeadline({
               taskId: 'new-subtask-id',
@@ -1561,9 +1639,12 @@ describe('LocalRestApiTaskRoutesService', () => {
         );
 
         expect(response.body.ok).toBe(true);
-        expect(taskServiceMock.update).toHaveBeenCalledWith(
-          'task-1',
-          jasmine.any(Object),
+        expect(taskServiceMock.update).not.toHaveBeenCalled();
+        expect(dispatchSpy).toHaveBeenCalledOnceWith(
+          TaskSharedActions.updateTask({
+            task: { id: 'task-1', changes: { title: 'Updated Title' } },
+            isIgnoreShortSyntax: true,
+          }),
         );
       });
 
@@ -2009,10 +2090,15 @@ describe('LocalRestApiTaskRoutesService', () => {
           }),
         );
 
-        expect(taskServiceMock.update).toHaveBeenCalledOnceWith('task-1', {
-          title: 'Updated title',
-        });
-        expect(dispatchSpy).toHaveBeenCalledOnceWith(
+        expect(taskServiceMock.update).not.toHaveBeenCalled();
+        expect(dispatchSpy).toHaveBeenCalledTimes(2);
+        expect(dispatchSpy).toHaveBeenCalledWith(
+          TaskSharedActions.updateTask({
+            task: { id: 'task-1', changes: { title: 'Updated title' } },
+            isIgnoreShortSyntax: true,
+          }),
+        );
+        expect(dispatchSpy).toHaveBeenCalledWith(
           TaskSharedActions.setDeadline({
             taskId: 'task-1',
             deadlineDay: '2026-05-13',
@@ -2094,9 +2180,13 @@ describe('LocalRestApiTaskRoutesService', () => {
           }),
         );
 
-        expect(taskServiceMock.update).toHaveBeenCalledWith('task-1', {
-          title: 'Updated',
-        });
+        expect(taskServiceMock.update).not.toHaveBeenCalled();
+        expect(dispatchSpy).toHaveBeenCalledOnceWith(
+          TaskSharedActions.updateTask({
+            task: { id: 'task-1', changes: { title: 'Updated' } },
+            isIgnoreShortSyntax: true,
+          }),
+        );
       });
 
       it('should map plannedAt to dueWithTime when updating a task', async () => {
@@ -2288,9 +2378,15 @@ describe('LocalRestApiTaskRoutesService', () => {
         );
 
         expect(response.body.ok).toBe(true);
-        expect(taskServiceMock.update).toHaveBeenCalledOnceWith('task-1', {
-          title: 'Renamed',
-        });
+        // The fork stores a title-only PATCH literally, so it dispatches
+        // updateTask with isIgnoreShortSyntax instead of calling update().
+        expect(taskServiceMock.update).not.toHaveBeenCalled();
+        expect(dispatchSpy).toHaveBeenCalledOnceWith(
+          TaskSharedActions.updateTask({
+            task: { id: 'task-1', changes: { title: 'Renamed' } },
+            isIgnoreShortSyntax: true,
+          }),
+        );
       });
 
       it('should not dispatch when the only change is an echoed priority', async () => {
@@ -2305,6 +2401,25 @@ describe('LocalRestApiTaskRoutesService', () => {
 
         expect(response.body.ok).toBe(true);
         expect(taskServiceMock.update).not.toHaveBeenCalled();
+        expect(dispatchSpy).not.toHaveBeenCalled();
+      });
+
+      it('should drop an echoed priority when the title is parsed for short syntax', async () => {
+        const mockTask = createMockTask('task-1', { priority: 'high' });
+        Object.defineProperty(taskServiceMock, 'getByIdOnce$', {
+          get: () => (_id: string) => of(mockTask),
+        });
+
+        const response = await sendRequestAndWait(
+          createRequest('PATCH', '/tasks/task-1', {
+            body: { title: 'Renamed', priority: 'high', isIgnoreShortSyntax: false },
+          }),
+        );
+
+        expect(response.body.ok).toBe(true);
+        expect(taskServiceMock.update).toHaveBeenCalledOnceWith('task-1', {
+          title: 'Renamed',
+        });
       });
 
       it('should reject an invalid priority without dispatching', async () => {
@@ -2341,9 +2456,13 @@ describe('LocalRestApiTaskRoutesService', () => {
         );
 
         expect(response.body.ok).toBe(true);
-        expect(taskServiceMock.update).toHaveBeenCalledOnceWith('task-1', {
-          title: 'Renamed',
-        });
+        expect(taskServiceMock.update).not.toHaveBeenCalled();
+        expect(dispatchSpy).toHaveBeenCalledOnceWith(
+          TaskSharedActions.updateTask({
+            task: { id: 'task-1', changes: { title: 'Renamed' } },
+            isIgnoreShortSyntax: true,
+          }),
+        );
       });
 
       it('should move the task and then apply the other fields', async () => {

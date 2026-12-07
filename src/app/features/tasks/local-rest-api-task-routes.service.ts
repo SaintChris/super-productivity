@@ -26,6 +26,11 @@ import {
   parseTimeSpentBody,
 } from './local-rest-api-task-time';
 import { mapLegacyPlannedAt } from './local-rest-api-legacy-fields';
+import {
+  DEADLINE_FIELDS,
+  DeadlineChange,
+  resolveDeadlineChange,
+} from './local-rest-api-task-deadline';
 
 import { TaskSharedActions } from '../../root-store/meta/task-shared.actions';
 import { getDeadlineAutoPlanFields } from './util/get-deadline-auto-plan-fields';
@@ -139,20 +144,6 @@ const validateWritableFields = (
   };
 };
 
-const DEADLINE_FIELDS = ['deadlineDay', 'deadlineWithTime', 'deadlineRemindAt'] as const;
-
-type DeadlineChange =
-  | {
-      type: 'set';
-      fields: {
-        deadlineDay?: string;
-        deadlineWithTime?: number;
-        deadlineRemindAt?: number;
-      };
-    }
-  | { type: 'clearReminder' }
-  | { type: 'remove' };
-
 const hasOwn = (value: object, key: string): boolean =>
   Object.prototype.hasOwnProperty.call(value, key);
 
@@ -186,131 +177,6 @@ const validateDateFields = (fields: Partial<WritableTaskFields>): string | undef
   }
   return undefined;
 };
-
-/**
- * Resolves which deadline day/time the request results in, before reminders
- * are considered. An omitted field carries the task's current value over; a
- * newly supplied deadline type replaces the other type, matching the
- * mutual-exclusivity behavior of the deadline meta-reducer.
- */
-const resolveDeadlineValue = (
-  fields: Partial<WritableTaskFields>,
-  existingTask?: Task,
-): { deadlineDay?: string; deadlineWithTime?: number } => {
-  const hasDay = hasOwn(fields, 'deadlineDay');
-  const hasTime = hasOwn(fields, 'deadlineWithTime');
-  const requestedDay = fields.deadlineDay ?? undefined;
-  const requestedTime = fields.deadlineWithTime ?? undefined;
-  let deadlineDay = hasDay ? requestedDay : (existingTask?.deadlineDay ?? undefined);
-  let deadlineWithTime = hasTime
-    ? requestedTime
-    : (existingTask?.deadlineWithTime ?? undefined);
-  if (requestedDay !== undefined) deadlineWithTime = undefined;
-  if (requestedTime !== undefined) deadlineDay = undefined;
-  return { deadlineDay, deadlineWithTime };
-};
-
-/**
- * Resolves what happens to the reminder once the resulting deadline is known.
- * A supplied value wins; a changed deadline without one clears the old
- * reminder, just like the UI's setDeadline action; an otherwise unchanged
- * deadline keeps its reminder. An explicit null that would otherwise keep an
- * existing reminder becomes 'clear' so only the reminder is touched, without
- * re-planning the deadline.
- *
- * Takes the *normalized* existing reminder (see `resolveDeadlineChange`): a
- * stored `null` means "no reminder", so it must neither be carried over into
- * `setDeadline` nor turn a `{"deadlineRemindAt": null}` no-op into a
- * `clearDeadlineReminder` op.
- */
-const resolveReminderChange = (
-  fields: Partial<WritableTaskFields>,
-  existingDeadlineRemindAt: number | undefined,
-  isDeadlineValueChanged: boolean,
-): { type: 'clear' } | { type: 'value'; remindAt: number | undefined } => {
-  if (!hasOwn(fields, 'deadlineRemindAt')) {
-    return {
-      type: 'value',
-      remindAt: isDeadlineValueChanged ? undefined : existingDeadlineRemindAt,
-    };
-  }
-  const requested = fields.deadlineRemindAt ?? undefined;
-  if (
-    requested === undefined &&
-    !isDeadlineValueChanged &&
-    existingDeadlineRemindAt !== undefined
-  ) {
-    return { type: 'clear' };
-  }
-  return { type: 'value', remindAt: requested };
-};
-
-const resolveDeadlineChange = (
-  fields: Partial<WritableTaskFields>,
-  existingTask?: Task,
-): { ok: true; change?: DeadlineChange } | { ok: false; message: string } => {
-  const hasDay = hasOwn(fields, 'deadlineDay');
-  const hasTime = hasOwn(fields, 'deadlineWithTime');
-  const hasReminder = hasOwn(fields, 'deadlineRemindAt');
-  if (!hasDay && !hasTime && !hasReminder) {
-    return { ok: true };
-  }
-
-  const { deadlineDay, deadlineWithTime } = resolveDeadlineValue(fields, existingTask);
-
-  if (deadlineDay === undefined && deadlineWithTime === undefined) {
-    if (fields.deadlineRemindAt != null) {
-      return { ok: false, message: 'deadlineRemindAt requires a deadline' };
-    }
-    const hasExistingDeadline = Boolean(
-      existingTask?.deadlineDay ||
-      existingTask?.deadlineWithTime ||
-      existingTask?.deadlineRemindAt,
-    );
-    return {
-      ok: true,
-      change: hasExistingDeadline && (hasDay || hasTime) ? { type: 'remove' } : undefined,
-    };
-  }
-
-  const existingDeadlineDay = existingTask?.deadlineDay ?? undefined;
-  const existingDeadlineWithTime = existingTask?.deadlineWithTime ?? undefined;
-  const existingDeadlineRemindAt = existingTask?.deadlineRemindAt ?? undefined;
-  const isDeadlineValueChanged =
-    deadlineDay !== existingDeadlineDay || deadlineWithTime !== existingDeadlineWithTime;
-
-  const reminder = resolveReminderChange(
-    fields,
-    existingDeadlineRemindAt,
-    isDeadlineValueChanged,
-  );
-  if (reminder.type === 'clear') {
-    return { ok: true, change: { type: 'clearReminder' } };
-  }
-  const deadlineRemindAt = reminder.remindAt;
-
-  if (
-    existingTask &&
-    deadlineDay === existingDeadlineDay &&
-    deadlineWithTime === existingDeadlineWithTime &&
-    deadlineRemindAt === existingDeadlineRemindAt
-  ) {
-    return { ok: true };
-  }
-
-  return {
-    ok: true,
-    change: {
-      type: 'set',
-      fields: {
-        ...(deadlineDay !== undefined ? { deadlineDay } : {}),
-        ...(deadlineWithTime !== undefined ? { deadlineWithTime } : {}),
-        ...(deadlineRemindAt !== undefined ? { deadlineRemindAt } : {}),
-      },
-    },
-  };
-};
-
 const firstRejectedField = (body: Record<string, unknown>): string | undefined =>
   REJECTED_TASK_FIELDS.find((field) => field in body);
 
@@ -323,17 +189,12 @@ const getQueryParam = (
   return Array.isArray(value) ? value[0] : value;
 };
 
-/**
- * `isIgnoreShortSyntax: true` in a POST/PATCH body stores the title literally:
- * `#tag`, `+project`, `30m`, `@date` and URLs are not parsed out of it. Opt-in
- * so scripts that rely on parsing keep working; returns an error message for a
- * non-boolean value.
- */
+/** Fork default stores titles literally. `false` opts into short-syntax parsing. */
 const readIsIgnoreShortSyntax = (
   body: Record<string, unknown>,
 ): { ok: true; value: boolean } | { ok: false; message: string } => {
   const value = body['isIgnoreShortSyntax'];
-  if (value === undefined) return { ok: true, value: false };
+  if (value === undefined) return { ok: true, value: true };
   return typeof value === 'boolean'
     ? { ok: true, value }
     : { ok: false, message: 'isIgnoreShortSyntax must be a boolean' };
@@ -553,6 +414,7 @@ export class LocalRestApiTaskRoutesService implements LocalRestApiFeatureRoutes 
     const queryText = getQueryParam(query, 'query');
     const projectId = getQueryParam(query, 'projectId');
     const tagId = getQueryParam(query, 'tagId');
+    const overdue = getQueryParamAsBoolean(query, 'overdue', false);
     const includeDone = getQueryParamAsBoolean(query, 'includeDone', false);
     const VALID_SOURCES: TaskSource[] = ['active', 'archived', 'all'];
     const rawSource = getQueryParam(query, 'source') || 'active';
@@ -595,6 +457,14 @@ export class LocalRestApiTaskRoutesService implements LocalRestApiFeatureRoutes 
       filtered = filtered.filter((t) => isTaskInToday(t, todayStr, startOfNextDayDiffMs));
     } else if (tagId) {
       filtered = filtered.filter((t) => t.tagIds.includes(tagId));
+    }
+
+    if (overdue) {
+      const todayStr = this._dateService.todayStr();
+      const startOfNextDayDiffMs = this._dateService.getStartOfNextDayDiffMs();
+      filtered = filtered.filter((t) =>
+        this._featureBridge.isTaskOverdue(t, todayStr, startOfNextDayDiffMs),
+      );
     }
 
     if (!includeDone) {
