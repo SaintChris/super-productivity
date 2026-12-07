@@ -2401,6 +2401,25 @@ describe('LocalRestApiTaskRoutesService', () => {
 
         expect(response.body.ok).toBe(true);
         expect(taskServiceMock.update).not.toHaveBeenCalled();
+        expect(dispatchSpy).not.toHaveBeenCalled();
+      });
+
+      it('should drop an echoed priority when the title is parsed for short syntax', async () => {
+        const mockTask = createMockTask('task-1', { priority: 'high' });
+        Object.defineProperty(taskServiceMock, 'getByIdOnce$', {
+          get: () => (_id: string) => of(mockTask),
+        });
+
+        const response = await sendRequestAndWait(
+          createRequest('PATCH', '/tasks/task-1', {
+            body: { title: 'Renamed', priority: 'high', isIgnoreShortSyntax: false },
+          }),
+        );
+
+        expect(response.body.ok).toBe(true);
+        expect(taskServiceMock.update).toHaveBeenCalledOnceWith('task-1', {
+          title: 'Renamed',
+        });
       });
 
       it('should reject an invalid priority without dispatching', async () => {
